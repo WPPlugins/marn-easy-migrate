@@ -1,0 +1,341 @@
+<?php
+/**
+ * FTP / FTPS Storage Provider for Marn Easy Migrate.
+ *
+ * @package Marn_Easy_Migrate
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Class WPZM_Storage_FTP
+ */
+class WPZM_Storage_FTP implements WPZM_Storage_Interface {
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function get_id() {
+		return 'ftp';
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function get_label() {
+		return __( 'FTP / FTPS', 'marn-easy-migrate' );
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function get_description() {
+		return __( 'Transfer backups directly to any FTP or FTPS (SSL/TLS) server.', 'marn-easy-migrate' );
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function get_icon() {
+		return 'dashicons-networking';
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function is_configured( array $config ) {
+		return ! empty( $config['host'] ) && ! empty( $config['username'] );
+	}
+
+	/**
+	 * Open and authenticate an FTP/FTPS connection.
+	 *
+	 * @param array $config Provider settings.
+	 * @return array { success: bool, conn?: resource|\FTP\Connection, message?: string }
+	 */
+	private function connect( array $config ) {
+		if ( ! function_exists( 'ftp_connect' ) ) {
+			return array(
+				'success' => false,
+				'message' => __( 'The PHP FTP extension is not enabled on this server.', 'marn-easy-migrate' ),
+			);
+		}
+
+		$host    = isset( $config['host'] ) ? trim( (string) $config['host'] ) : '';
+		$port    = ! empty( $config['port'] ) ? (int) $config['port'] : 21;
+		$user    = isset( $config['username'] ) ? (string) $config['username'] : '';
+		$pass    = isset( $config['password'] ) ? (string) $config['password'] : '';
+		$use_ssl = ! empty( $config['use_ssl'] );
+		$passive = ! isset( $config['passive'] ) || ! empty( $config['passive'] );
+
+		if ( '' === $host || '' === $user ) {
+			return array(
+				'success' => false,
+				'message' => __( 'FTP host and username are required.', 'marn-easy-migrate' ),
+			);
+		}
+
+		if ( $use_ssl && function_exists( 'ftp_ssl_connect' ) ) {
+			$conn = @ftp_ssl_connect( $host, $port, 30 );
+		} else {
+			$conn = @ftp_connect( $host, $port, 30 );
+		}
+
+		if ( ! $conn ) {
+			return array(
+				'success' => false,
+				'message' => sprintf(
+					/* translators: 1: FTP host, 2: FTP port */
+					__( 'Could not connect to FTP server %1$s:%2$d.', 'marn-easy-migrate' ),
+					$host,
+					$port
+				),
+			);
+		}
+
+		if ( ! @ftp_login( $conn, $user, $pass ) ) {
+			@ftp_close( $conn );
+			return array(
+				'success' => false,
+				'message' => __( 'FTP authentication failed. Please check username and password.', 'marn-easy-migrate' ),
+			);
+		}
+
+		@ftp_pasv( $conn, $passive );
+
+		return array(
+			'success' => true,
+			'conn'    => $conn,
+		);
+	}
+
+	/**
+	 * Ensure target remote directory exists and change into it.
+	 *
+	 * @param resource|\FTP\Connection $conn        Active FTP connection.
+	 * @param string                   $remote_path Remote directory path.
+	 * @return bool
+	 */
+	private function ensure_remote_dir( $conn, $remote_path ) {
+		$remote_path = trim( str_replace( '\\', '/', (string) $remote_path ) );
+		if ( '' === $remote_path || '/' === $remote_path ) {
+			return true;
+		}
+
+		if ( @ftp_chdir( $conn, $remote_path ) ) {
+			return true;
+		}
+
+		$is_abs = ( '/' === $remote_path[0] );
+		$parts  = array_filter( explode( '/', trim( $remote_path, '/' ) ), 'strlen' );
+		$path   = $is_abs ? '' : '';
+
+		foreach ( $parts as $part ) {
+			$path = ( '' === $path && $is_abs ) ? '/' . $part : ( '' === $path ? $part : $path . '/' . $part );
+			if ( ! @ftp_chdir( $conn, $path ) ) {
+				@ftp_mkdir( $conn, $path );
+				if ( ! @ftp_chdir( $conn, $path ) ) {
+					return false;
+				}
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function test_connection( array $config ) {
+		$res = $this->connect( $config );
+		if ( empty( $res['success'] ) ) {
+			return $res;
+		}
+
+		$conn        = $res['conn'];
+		$remote_path = isset( $config['remote_path'] ) ? (string) $config['remote_path'] : '';
+
+		if ( '' !== trim( $remote_path ) && ! $this->ensure_remote_dir( $conn, $remote_path ) ) {
+			@ftp_close( $conn );
+			return array(
+				'success' => false,
+				'message' => __( 'Connected to FTP server, but could not access or create the specified remote directory.', 'marn-easy-migrate' ),
+			);
+		}
+
+		@ftp_close( $conn );
+
+		return array(
+			'success' => true,
+			'message' => __( 'FTP connection successful!', 'marn-easy-migrate' ),
+		);
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function upload( $local_path, $remote_name, array $config ) {
+		if ( ! is_readable( $local_path ) ) {
+			return array(
+				'success' => false,
+				'message' => __( 'Local backup file is not readable.', 'marn-easy-migrate' ),
+			);
+		}
+
+		$res = $this->connect( $config );
+		if ( empty( $res['success'] ) ) {
+			return $res;
+		}
+
+		$conn        = $res['conn'];
+		$remote_path = isset( $config['remote_path'] ) ? (string) $config['remote_path'] : '';
+
+		if ( '' !== trim( $remote_path ) && ! $this->ensure_remote_dir( $conn, $remote_path ) ) {
+			@ftp_close( $conn );
+			return array(
+				'success' => false,
+				'message' => __( 'Could not access or create remote FTP directory.', 'marn-easy-migrate' ),
+			);
+		}
+
+		$remote_file = sanitize_file_name( basename( $remote_name ) );
+		$uploaded    = @ftp_put( $conn, $remote_file, $local_path, FTP_BINARY );
+		@ftp_close( $conn );
+
+		if ( ! $uploaded ) {
+			return array(
+				'success' => false,
+				'message' => __( 'Failed to upload backup file to FTP server.', 'marn-easy-migrate' ),
+			);
+		}
+
+		return array(
+			'success' => true,
+			'message' => __( 'Backup uploaded to FTP server successfully.', 'marn-easy-migrate' ),
+		);
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function list_files( array $config ) {
+		$res = $this->connect( $config );
+		if ( empty( $res['success'] ) ) {
+			return $res;
+		}
+
+		$conn        = $res['conn'];
+		$remote_path = isset( $config['remote_path'] ) ? trim( (string) $config['remote_path'] ) : '';
+
+		if ( '' !== $remote_path && '/' !== $remote_path && ! @ftp_chdir( $conn, $remote_path ) ) {
+			@ftp_close( $conn );
+			return array(
+				'success' => true,
+				'files'   => array(),
+			);
+		}
+
+		$raw_list = @ftp_nlist( $conn, '.' );
+		$files    = array();
+
+		if ( is_array( $raw_list ) ) {
+			foreach ( $raw_list as $item ) {
+				$name = basename( (string) $item );
+				if ( '' === $name || '.' === $name || '..' === $name || ! str_ends_with( strtolower( $name ), '.zip' ) ) {
+					continue;
+				}
+				$size  = @ftp_size( $conn, $name );
+				$mtime = @ftp_mdtm( $conn, $name );
+
+				$files[] = array(
+					'name'      => $name,
+					'size_raw'  => ( $size > 0 ) ? (int) $size : 0,
+					'size'      => ( $size > 0 ) ? size_format( $size, 2 ) : __( 'Unknown', 'marn-easy-migrate' ),
+					'timestamp' => ( $mtime > 0 ) ? (int) $mtime : 0,
+					'date'      => ( $mtime > 0 ) ? wp_date( 'Y-m-d H:i', $mtime ) : '-',
+				);
+			}
+		}
+
+		@ftp_close( $conn );
+
+		usort(
+			$files,
+			static function ( $a, $b ) {
+				return $b['timestamp'] - $a['timestamp'];
+			}
+		);
+
+		return array(
+			'success' => true,
+			'files'   => $files,
+		);
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function download( $remote_name, $local_path, array $config ) {
+		$res = $this->connect( $config );
+		if ( empty( $res['success'] ) ) {
+			return $res;
+		}
+
+		$conn        = $res['conn'];
+		$remote_path = isset( $config['remote_path'] ) ? trim( (string) $config['remote_path'] ) : '';
+
+		if ( '' !== $remote_path && '/' !== $remote_path && ! @ftp_chdir( $conn, $remote_path ) ) {
+			@ftp_close( $conn );
+			return array(
+				'success' => false,
+				'message' => __( 'Remote FTP directory does not exist.', 'marn-easy-migrate' ),
+			);
+		}
+
+		$safe_name = sanitize_file_name( basename( $remote_name ) );
+		$ok        = @ftp_get( $conn, $local_path, $safe_name, FTP_BINARY );
+		@ftp_close( $conn );
+
+		if ( ! $ok || ! file_exists( $local_path ) ) {
+			return array(
+				'success' => false,
+				'message' => __( 'Failed to download backup file from FTP server.', 'marn-easy-migrate' ),
+			);
+		}
+
+		return array(
+			'success' => true,
+			'message' => __( 'Backup downloaded from FTP server successfully.', 'marn-easy-migrate' ),
+		);
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function delete( $remote_name, array $config ) {
+		$res = $this->connect( $config );
+		if ( empty( $res['success'] ) ) {
+			return $res;
+		}
+
+		$conn        = $res['conn'];
+		$remote_path = isset( $config['remote_path'] ) ? trim( (string) $config['remote_path'] ) : '';
+
+		if ( '' !== $remote_path && '/' !== $remote_path && ! @ftp_chdir( $conn, $remote_path ) ) {
+			@ftp_close( $conn );
+			return array(
+				'success' => false,
+				'message' => __( 'Remote FTP directory does not exist.', 'marn-easy-migrate' ),
+			);
+		}
+
+		$safe_name = sanitize_file_name( basename( $remote_name ) );
+		$ok        = @ftp_delete( $conn, $safe_name );
+		@ftp_close( $conn );
+
+		return array(
+			'success' => (bool) $ok,
+			'message' => $ok ? __( 'Remote file deleted.', 'marn-easy-migrate' ) : __( 'Could not delete remote file.', 'marn-easy-migrate' ),
+		);
+	}
+}

@@ -220,13 +220,13 @@ class WPZM_Backup_Manager {
 		header( sprintf( 'Content-Length: %.0f', $length ) );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
-		$handle = @fopen( $filepath, 'rb' );
+		$handle = @fopen( $real_filepath, 'rb' );
 		if ( false === $handle ) {
 			wp_die( esc_html__( 'Unable to open file for download streaming.', 'marn-easy-migrate' ) );
 		}
 
 		if ( $start > 0 ) {
-			fseek( $handle, $start );
+			fseek( $handle, (int) $start );
 		}
 
 		$bytes_remaining = $length;

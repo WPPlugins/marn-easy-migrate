@@ -5,7 +5,7 @@ Tags: backup, migration, clone, restore, export
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -20,6 +20,8 @@ Whether you are moving your site to a new host, migrating to a new domain name, 
 ### Key Features
 
 * **Standard Open .ZIP Format**: No proprietary file formats. Your backups are standard `.zip` files containing `database.sql`, `package.json` metadata, and `wp-content/` files.
+* **Multi-Destination Export & Import**: Export and import backups via Local File, Direct URL, FTP/FTPS, S3-Compatible Storage (Amazon S3, Cloudflare R2, DigitalOcean Spaces, Backblaze B2, Wasabi, MinIO), and WebDAV (Nextcloud, OwnCloud, pCloud, Box).
+* **Scheduled Automatic Backups**: Configure Daily, Weekly, or Monthly backups via WP-Cron with automatic retention cleanup (`auto-*.zip` rotation), optional remote storage offload, and email notifications.
 * **Drag & Drop Import**: Drag and drop your `.zip` archive into the browser for immediate restoration.
 * **Smart Serialized Search & Replace**: Automatically updates old URLs, home/site URLs, and server paths during import. Recalculates byte-length strings (`s:XX:`) accurately to keep widgets, page builder data (Elementor, Divi, Beaver Builder, Bricks), and theme settings 100% intact.
 * **Streaming Zip Engine**: Low memory footprint (~10-20MB RAM) that streams files directly into the ZIP archive, preventing server timeouts even on large sites.
@@ -59,6 +61,17 @@ The upload limit is determined by your hosting server's PHP configuration (`uplo
 = Where are backup files stored? =
 Backups are stored inside a cryptographically salted folder within `wp-content/uploads/` protected by `.htaccess`, `web.config`, and `index.html`, and all downloads require administrator authentication via `admin-ajax.php`.
 
+== External Services ==
+
+This plugin connects to external storage servers **only** when explicitly configured and triggered by a site administrator:
+
+* **FTP / FTPS**: Connects to the user-specified FTP/FTPS server to upload, list, or download `.zip` backup archives.
+* **S3-Compatible Object Storage** (Amazon S3, Cloudflare R2, DigitalOcean Spaces, Backblaze B2, Wasabi, MinIO): Connects to the user-specified S3 endpoint using AWS Signature Version 4 to upload, list, or download `.zip` backup archives.
+* **WebDAV** (Nextcloud, OwnCloud, pCloud, Box, NAS): Connects to the user-specified WebDAV directory URL to upload, list, or download `.zip` backup archives.
+* **Direct URL Import**: Downloads a `.zip` backup archive from a URL explicitly entered by the site administrator.
+
+No telemetry, tracking, or background data is sent to any third-party service without administrator configuration.
+
 == Screenshots ==
 
 1. Export tab with customizable search & replace and exclusion rules.
@@ -66,6 +79,11 @@ Backups are stored inside a cryptographically salted folder within `wp-content/u
 3. Backups manager listing existing backups with one-click restore and download actions.
 
 == Changelog ==
+
+= 1.2.0 =
+* Feature: Add Multi-Destination Export & Import support (FTP/FTPS, S3-Compatible Storage including AWS S3, Cloudflare R2, DigitalOcean Spaces, Backblaze B2, Wasabi, MinIO, WebDAV, and Import from Direct URL) with AES-256 encrypted credential storage.
+* Feature: Add Scheduled Automatic Backups (Daily, Weekly, Monthly via WP-Cron) with Retention Policy, optional remote offload, run history logs, and email notifications.
+* Developer: Add `wpzm_register_storage_providers` filter for extensible storage integrations.
 
 = 1.1.0 =
 * Compliance: Use standard single-request PHP upload in the core plugin and remove internal chunked upload cap flags/filters in accordance with WordPress.org Plugin Directory guidelines.

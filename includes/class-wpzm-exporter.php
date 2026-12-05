@@ -78,7 +78,8 @@ class WPZM_Exporter {
 		// Prepare destination ZIP file path.
 		$host     = wp_parse_url( get_home_url(), PHP_URL_HOST );
 		$domain   = preg_replace( '/[^a-zA-Z0-9_-]/', '-', is_string( $host ) && '' !== $host ? $host : 'site' );
-		$filename = sanitize_file_name( $domain . '-' . gmdate( 'Ymd-His' ) . '-' . strtolower( wp_generate_password( 12, false ) ) . '.zip' );
+		$prefix   = ( ! empty( $options['filename_prefix'] ) && is_string( $options['filename_prefix'] ) ) ? sanitize_key( $options['filename_prefix'] ) . '-' : '';
+		$filename = sanitize_file_name( $prefix . $domain . '-' . gmdate( 'Ymd-His' ) . '-' . strtolower( wp_generate_password( 12, false ) ) . '.zip' );
 		$zip_file = trailingslashit( $backup_dir ) . $filename;
 
 		// Record active export state in WordPress database option (no executable file written to disk).
@@ -486,7 +487,7 @@ class WPZM_Exporter {
 				}
 
 				$rel_clean  = str_replace( '\\', '/', $rel );
-				$entry_name = 'wp-content' . ( ( '/' === $rel_clean[0] ) ? $rel_clean : '/' . $rel_clean );
+				$entry_name = 'wp-content' . ( ( '' !== $rel_clean && '/' === $rel_clean[0] ) ? $rel_clean : '/' . $rel_clean );
 				$added      = $zip_writer->add_file_from_path( $path, $entry_name );
 				if ( $added ) {
 					++$file_count;

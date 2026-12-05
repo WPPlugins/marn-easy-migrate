@@ -10,12 +10,17 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 	exit;
 }
 
-// Delete options and transients created by the plugin.
+// Delete options, transients, and scheduled cron hooks created by the plugin.
 delete_option( 'wpzm_activated_at' );
 delete_option( 'wpzm_secret_salt' );
 delete_option( 'wpzm_export_active' );
 delete_option( 'wpzm_import_progress' );
+delete_option( 'wpzm_storage_settings' );
+delete_option( 'wpzm_schedule_settings' );
+delete_option( 'wpzm_schedule_logs' );
 delete_transient( 'wpzm_last_cleanup' );
+delete_transient( 'wpzm_schedule_running' );
+wp_clear_scheduled_hook( 'wpzm_scheduled_backup_event' );
 
 /**
  * Recursively delete a directory (plugin files are not loaded during uninstall).

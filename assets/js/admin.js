@@ -49,6 +49,9 @@ jQuery( document ).ready( function ( $ ) {
 		$( '#wpzm-modal-download-btn' ).hide();
 		$( '#wpzm-modal-backups-btn' ).hide();
 		$( '#wpzm-progress-bar' ).css( 'background', 'linear-gradient(135deg, #059669 0%, #10b981 100%)' ).css( 'width', ( progress || 10 ) + '%' );
+		$( '#wpzm-modal-close-btn' ).off( 'click' ).on( 'click', function () {
+			closeModal();
+		} );
 		$( '#wpzm-modal-footer' ).hide();
 		$( '#wpzm-modal' ).fadeIn( 180 );
 	}
@@ -170,6 +173,12 @@ jQuery( document ).ready( function ( $ ) {
 		$( '#wpzm-success-filename' ).text( res.filename || '-' );
 		$( '#wpzm-success-filesize' ).text( res.filesize || '-' );
 
+		if ( res.remote_uploaded && res.remote_message ) {
+			$( '#wpzm-modal-success-box .wpzm-success-subtitle' ).text( res.remote_message );
+		} else {
+			$( '#wpzm-modal-success-box .wpzm-success-subtitle' ).text( wpzmVars.strings.backupSavedServer || 'File has been saved to server backups.' );
+		}
+
 		if ( res.download_url ) {
 			$( '#wpzm-modal-download-btn' )
 				.attr( 'href', res.download_url )
@@ -267,7 +276,8 @@ jQuery( document ).ready( function ( $ ) {
 	}
 
 	// 3. Export Action.
-	function doExport( isBackupPage ) {
+	function doExport( isBackupPage, destination ) {
+		destination = destination || 'local';
 		showModal( wpzmVars.strings.titleExport, wpzmVars.strings.exporting, 25 );
 
 		var searchReplace = [];
@@ -282,6 +292,7 @@ jQuery( document ).ready( function ( $ ) {
 		var data = {
 			action: 'wpzm_export',
 			nonce: wpzmVars.nonce,
+			destination: destination,
 			search_replace: searchReplace,
 			exclude_spam: $( '#wpzm_exclude_spam' ).is( ':checked' ) ? 1 : 0,
 			exclude_revisions: $( '#wpzm_exclude_revisions' ).is( ':checked' ) ? 1 : 0,
@@ -323,19 +334,37 @@ jQuery( document ).ready( function ( $ ) {
 		} );
 	}
 
-	$( '#wpzm-btn-export-file' ).on( 'click', function ( e ) {
+	$( '#wpzm-btn-export-toggle' ).on( 'click', function ( e ) {
 		e.preventDefault();
-		doExport( false );
+		e.stopPropagation();
+		$( '#wpzm-export-dropdown-menu' ).toggle();
+	} );
+
+	$( document ).on( 'click', '.wpzm-export-dest-btn', function ( e ) {
+		e.preventDefault();
+		e.stopPropagation();
+		$( '#wpzm-export-dropdown-menu' ).hide();
+		var dest       = $( this ).data( 'dest' ) || 'local';
+		var configured = $( this ).data( 'configured' );
+		if ( 'local' !== dest && 1 !== parseInt( configured, 10 ) ) {
+			window.location.href = wpzmVars.storageUrl;
+			return;
+		}
+		doExport( false, dest );
+	} );
+
+	$( document ).on( 'click', function () {
+		$( '.wpzm-dropdown-menu' ).hide();
 	} );
 
 	$( '#wpzm-create-backup-btn' ).on( 'click', function ( e ) {
 		e.preventDefault();
-		doExport( true );
+		doExport( true, 'local' );
 	} );
 
 	$( document ).on( 'click', '.wpzm-create-first-backup-btn', function ( e ) {
 		e.preventDefault();
-		doExport( true );
+		doExport( true, 'local' );
 	} );
 
 	// 4. Import / Upload Action.
@@ -346,13 +375,31 @@ jQuery( document ).ready( function ( $ ) {
 		e.stopPropagation();
 	} );
 
+	$( '#wpzm-import-dropdown-wrap' ).on( 'click', function ( e ) {
+		e.stopPropagation();
+	} );
+
+	$( '#wpzm-btn-import-toggle' ).on( 'click', function ( e ) {
+		e.preventDefault();
+		e.stopPropagation();
+		$( '#wpzm-import-dropdown-menu' ).toggle();
+	} );
+
 	$( '#wpzm-btn-browse-file' ).on( 'click', function ( e ) {
 		e.preventDefault();
 		e.stopPropagation();
+		$( '#wpzm-import-dropdown-menu' ).hide();
 		$fileInput.trigger( 'click' );
 	} );
 
-	$dropzone.on( 'click', function () {
+	$dropzone.on( 'click', function ( e ) {
+		if ( $( e.target ).closest( '#wpzm-import-dropdown-wrap' ).length ) {
+			return;
+		}
+		if ( $( '#wpzm-import-dropdown-menu' ).is( ':visible' ) ) {
+			$( '#wpzm-import-dropdown-menu' ).hide();
+			return;
+		}
 		$fileInput.trigger( 'click' );
 	} );
 
@@ -638,6 +685,309 @@ jQuery( document ).ready( function ( $ ) {
 			error: function () {
 				$btn.prop( 'disabled', false );
 				alert( wpzmVars.strings.errorOccurred );
+			}
+		} );
+	} );
+
+	// 6. Import from Direct URL & Remote Storage Browser.
+	function runRemoteImportWithPolling( ajaxAction, payload, initialMsg ) {
+		showModal( wpzmVars.strings.titleImport, initialMsg, 10 );
+
+		var pollTimer = null;
+		var lastPct   = 10;
+
+		function startPoll() {
+			if ( pollTimer ) {
+				return;
+			}
+			pollTimer = setInterval( function () {
+				$.ajax( {
+					url: wpzmVars.ajaxUrl,
+					type: 'POST',
+					dataType: 'json',
+					data: {
+						action: 'wpzm_import_progress',
+						nonce: wpzmVars.nonce
+					},
+					success: function ( res ) {
+						if ( res && res.success && res.data ) {
+							var stage = res.data.stage;
+							var pct   = res.data.percent || lastPct;
+							if ( pct > lastPct ) {
+								lastPct = pct;
+							}
+							updateModal( res.data.message || initialMsg, lastPct );
+							if ( 'done' === stage || pct >= 100 ) {
+								clearInterval( pollTimer );
+								pollTimer = null;
+								finishRestoreSuccessModal( res.data.message || wpzmVars.strings.importSuccess );
+							} else if ( 'error' === stage ) {
+								clearInterval( pollTimer );
+								pollTimer = null;
+								finishModal( wpzmVars.strings.titleImportFail, res.data.message || wpzmVars.strings.errorOccurred, false );
+							}
+						}
+					}
+				} );
+			}, 900 );
+		}
+
+		startPoll();
+
+		payload.action = ajaxAction;
+		payload.nonce  = wpzmVars.nonce;
+
+		$.ajax( {
+			url: wpzmVars.ajaxUrl,
+			type: 'POST',
+			dataType: 'json',
+			data: payload,
+			success: function ( res ) {
+				if ( pollTimer ) {
+					clearInterval( pollTimer );
+					pollTimer = null;
+				}
+				if ( res && res.success ) {
+					finishRestoreSuccessModal( res.data.message || wpzmVars.strings.importSuccess );
+				} else {
+					var err = ( res && res.data && res.data.message ) ? res.data.message : wpzmVars.strings.errorOccurred;
+					finishModal( wpzmVars.strings.titleImportFail, err, false );
+				}
+			},
+			error: function ( jqXHR ) {
+				if ( ! jqXHR || 524 === jqXHR.status || 504 === jqXHR.status || 0 === jqXHR.status ) {
+					startPoll();
+				} else {
+					if ( pollTimer ) {
+						clearInterval( pollTimer );
+						pollTimer = null;
+					}
+					finishModal( wpzmVars.strings.titleImportFail, extractErrorMessage( jqXHR, wpzmVars.strings.errorOccurred ), false );
+				}
+			}
+		} );
+	}
+
+	$( '#wpzm-btn-import-url-open' ).on( 'click', function ( e ) {
+		e.preventDefault();
+		e.stopPropagation();
+		$( '#wpzm-import-dropdown-menu' ).hide();
+		$( '#wpzm-remote-browser-box' ).hide();
+		$( '#wpzm-import-url-box' ).slideDown( 180 );
+		$( '#wpzm-import-url-input' ).focus();
+	} );
+
+	$( '#wpzm-btn-start-url-import' ).on( 'click', function ( e ) {
+		e.preventDefault();
+		var url = ( $( '#wpzm-import-url-input' ).val() || '' ).trim();
+		if ( ! url || ! /^https?:\/\/.+/i.test( url ) ) {
+			alert( wpzmVars.strings.invalidUrl );
+			return;
+		}
+		if ( ! confirm( wpzmVars.strings.confirmRemoteImport ) ) {
+			return;
+		}
+		runRemoteImportWithPolling( 'wpzm_import_url', { url: url }, wpzmVars.strings.downloadingUrl );
+	} );
+
+	$( document ).on( 'click', '.wpzm-import-source-btn', function ( e ) {
+		e.preventDefault();
+		e.stopPropagation();
+		$( '#wpzm-import-dropdown-menu' ).hide();
+
+		var source     = $( this ).data( 'source' );
+		var label      = $( this ).data( 'label' ) || source;
+		var configured = $( this ).data( 'configured' );
+
+		if ( 1 !== parseInt( configured, 10 ) ) {
+			window.location.href = wpzmVars.storageUrl;
+			return;
+		}
+
+		$( '#wpzm-import-url-box' ).hide();
+		$( '#wpzm-remote-browser-title span:last' ).text( label );
+		var $list = $( '#wpzm-remote-files-list' ).empty().append(
+			$( '<p class="wpzm-panel-desc"></p>' ).text( wpzmVars.strings.loadingFiles )
+		);
+		$( '#wpzm-remote-browser-box' ).slideDown( 180 );
+
+		$.ajax( {
+			url: wpzmVars.ajaxUrl,
+			type: 'POST',
+			dataType: 'json',
+			data: {
+				action: 'wpzm_storage_list_files',
+				nonce: wpzmVars.nonce,
+				provider: source
+			},
+			success: function ( res ) {
+				$list.empty();
+				if ( ! res || ! res.success ) {
+					var err = ( res && res.data && res.data.message ) ? res.data.message : wpzmVars.strings.errorOccurred;
+					$list.append( $( '<p class="wpzm-msg-error"></p>' ).text( err ) );
+					return;
+				}
+				var files = ( res.data && res.data.files ) ? res.data.files : [];
+				if ( ! files.length ) {
+					$list.append( $( '<p class="wpzm-panel-desc"></p>' ).text( wpzmVars.strings.noRemoteFiles ) );
+					return;
+				}
+				files.forEach( function ( f ) {
+					var remoteKey = f.remote_id || f.name;
+					var $row      = $( '<div class="wpzm-remote-file-row"></div>' );
+					var $info     = $( '<div class="wpzm-remote-file-meta"></div>' )
+						.append( $( '<strong></strong>' ).text( f.name ) )
+						.append( $( '<span></span>' ).text( ( f.size || '-' ) + ' • ' + ( f.date || '-' ) ) );
+					var $btn      = $( '<button type="button" class="button button-small wpzm-btn-primary wpzm-btn-remote-restore"></button>' )
+						.text( wpzmVars.strings.restoreBtn )
+						.data( 'provider', source )
+						.data( 'remote-file', remoteKey );
+					$row.append( $info ).append( $btn );
+					$list.append( $row );
+				} );
+			},
+			error: function () {
+				$list.empty().append( $( '<p class="wpzm-msg-error"></p>' ).text( wpzmVars.strings.errorOccurred ) );
+			}
+		} );
+	} );
+
+	$( '#wpzm-remote-browser-close' ).on( 'click', function () {
+		$( '#wpzm-remote-browser-box' ).slideUp( 150 );
+	} );
+
+	$( document ).on( 'click', '.wpzm-btn-remote-restore', function ( e ) {
+		e.preventDefault();
+		var provider   = $( this ).data( 'provider' );
+		var remoteFile = $( this ).data( 'remote-file' );
+		if ( ! confirm( wpzmVars.strings.confirmRemoteImport ) ) {
+			return;
+		}
+		runRemoteImportWithPolling(
+			'wpzm_storage_import',
+			{ provider: provider, remote_file: remoteFile },
+			wpzmVars.strings.downloadingRemote
+		);
+	} );
+
+	// 7. Storage Settings Page (Save & Test Connection).
+	$( '.wpzm-storage-form' ).on( 'submit', function ( e ) {
+		e.preventDefault();
+		var $form    = $( this );
+		var provider = $form.data( 'provider' );
+		var $msg     = $form.find( '.wpzm-inline-msg' ).removeClass( 'is-error is-success' ).text( wpzmVars.strings.saving );
+
+		var formData = $form.serialize() + '&action=wpzm_save_storage&nonce=' + encodeURIComponent( wpzmVars.nonce ) + '&provider=' + encodeURIComponent( provider );
+		$.post( wpzmVars.ajaxUrl, formData, function ( res ) {
+			if ( res && res.success ) {
+				$msg.addClass( 'is-success' ).text( res.data.message || 'Saved.' );
+				setTimeout( function () {
+					window.location.reload();
+				}, 700 );
+			} else {
+				var err = ( res && res.data && res.data.message ) ? res.data.message : wpzmVars.strings.errorOccurred;
+				$msg.addClass( 'is-error' ).text( err );
+			}
+		}, 'json' ).fail( function () {
+			$msg.addClass( 'is-error' ).text( wpzmVars.strings.errorOccurred );
+		} );
+	} );
+
+	$( '.wpzm-test-storage-btn' ).on( 'click', function ( e ) {
+		e.preventDefault();
+		var $btn     = $( this );
+		var $form    = $btn.closest( 'form' );
+		var provider = $btn.data( 'provider' );
+		var $msg     = $form.find( '.wpzm-inline-msg' ).removeClass( 'is-error is-success' ).text( wpzmVars.strings.testing );
+
+		$btn.prop( 'disabled', true );
+		var formData = $form.serialize() + '&action=wpzm_test_storage&nonce=' + encodeURIComponent( wpzmVars.nonce ) + '&provider=' + encodeURIComponent( provider );
+		$.post( wpzmVars.ajaxUrl, formData, function ( res ) {
+			$btn.prop( 'disabled', false );
+			if ( res && res.success ) {
+				$msg.addClass( 'is-success' ).text( res.data.message || 'Connected!' );
+			} else {
+				var err = ( res && res.data && res.data.message ) ? res.data.message : wpzmVars.strings.errorOccurred;
+				$msg.addClass( 'is-error' ).text( err );
+			}
+		}, 'json' ).fail( function () {
+			$btn.prop( 'disabled', false );
+			$msg.addClass( 'is-error' ).text( wpzmVars.strings.errorOccurred );
+		} );
+	} );
+
+	// 8. Schedule Settings Page.
+	$( '#wpzm_sched_frequency' ).on( 'change', function () {
+		if ( 'wpzm_weekly' === $( this ).val() ) {
+			$( '#wpzm_sched_day_wrap' ).show();
+		} else {
+			$( '#wpzm_sched_day_wrap' ).hide();
+		}
+	} );
+
+	$( '#wpzm_sched_destination' ).on( 'change', function () {
+		if ( 'local' !== $( this ).val() ) {
+			$( '#wpzm_sched_delete_local_wrap' ).show();
+		} else {
+			$( '#wpzm_sched_delete_local_wrap' ).hide();
+		}
+	} );
+
+	$( '#wpzm-schedule-form' ).on( 'submit', function ( e ) {
+		e.preventDefault();
+		var $form = $( this );
+		var $msg  = $( '#wpzm-schedule-save-msg' ).removeClass( 'is-error is-success' ).text( wpzmVars.strings.saving );
+
+		var formData = $form.serialize() + '&action=wpzm_save_schedule&nonce=' + encodeURIComponent( wpzmVars.nonce );
+		$.post( wpzmVars.ajaxUrl, formData, function ( res ) {
+			if ( res && res.success ) {
+				$msg.addClass( 'is-success' ).text( res.data.message || 'Saved.' );
+				setTimeout( function () {
+					window.location.reload();
+				}, 700 );
+			} else {
+				var err = ( res && res.data && res.data.message ) ? res.data.message : wpzmVars.strings.errorOccurred;
+				$msg.addClass( 'is-error' ).text( err );
+			}
+		}, 'json' ).fail( function () {
+			$msg.addClass( 'is-error' ).text( wpzmVars.strings.errorOccurred );
+		} );
+	} );
+
+	$( '#wpzm-run-schedule-now-btn' ).on( 'click', function ( e ) {
+		e.preventDefault();
+		showModal( wpzmVars.strings.titleExport, wpzmVars.strings.runningSchedule, 20 );
+		var schedInterval = setInterval( function () {
+			var curWidth = parseInt( $( '#wpzm-progress-bar' )[0].style.width, 10 ) || 20;
+			if ( curWidth < 88 ) {
+				$( '#wpzm-progress-bar' ).css( 'width', ( curWidth + 4 ) + '%' );
+			}
+		}, 900 );
+		$.post(
+			wpzmVars.ajaxUrl,
+			{
+				action: 'wpzm_run_schedule_now',
+				nonce: wpzmVars.nonce
+			},
+			function ( res ) {
+				clearInterval( schedInterval );
+				if ( res && res.success ) {
+					finishModal( wpzmVars.strings.titleExportDone, res.data.message || wpzmVars.strings.exportSuccess, true );
+					$( '#wpzm-modal-close-btn' ).off( 'click' ).on( 'click', function () {
+						window.location.reload();
+					} );
+				} else {
+					var err = ( res && res.data && res.data.message ) ? res.data.message : wpzmVars.strings.errorOccurred;
+					finishModal( wpzmVars.strings.titleError, err, false );
+				}
+			},
+			'json'
+		).fail( function ( jqXHR ) {
+			clearInterval( schedInterval );
+			if ( ! jqXHR || 524 === jqXHR.status || 504 === jqXHR.status || 0 === jqXHR.status ) {
+				pollBackgroundExport( true );
+			} else {
+				finishModal( wpzmVars.strings.titleError, extractErrorMessage( jqXHR, wpzmVars.strings.errorOccurred ), false );
 			}
 		} );
 	} );
