@@ -76,9 +76,9 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 		}
 
 		if ( $use_ssl && function_exists( 'ftp_ssl_connect' ) ) {
-			$conn = @ftp_ssl_connect( $host, $port, 30 );
+			$conn = @ftp_ssl_connect( $host, $port, 60 );
 		} else {
-			$conn = @ftp_connect( $host, $port, 30 );
+			$conn = @ftp_connect( $host, $port, 60 );
 		}
 
 		if ( ! $conn ) {
@@ -93,6 +93,10 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 			);
 		}
 
+		if ( defined( 'FTP_TIMEOUT_SEC' ) ) {
+			@ftp_set_option( $conn, FTP_TIMEOUT_SEC, 300 );
+		}
+
 		if ( ! @ftp_login( $conn, $user, $pass ) ) {
 			@ftp_close( $conn );
 			return array(
@@ -101,6 +105,9 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 			);
 		}
 
+		if ( $passive && defined( 'FTP_USEPASVADDRESS' ) ) {
+			@ftp_set_option( $conn, FTP_USEPASVADDRESS, false );
+		}
 		@ftp_pasv( $conn, $passive );
 
 		return array(
@@ -198,14 +205,39 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 			);
 		}
 
+		if ( function_exists( 'ignore_user_abort' ) ) {
+			@ignore_user_abort( true );
+		}
+		if ( function_exists( 'set_time_limit' ) ) {
+			// phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged
+			@set_time_limit( 0 );
+		}
+
 		$remote_file = sanitize_file_name( basename( $remote_name ) );
-		$uploaded    = @ftp_put( $conn, $remote_file, $local_path, FTP_BINARY );
+		$uploaded    = false;
+
+		if ( function_exists( 'ftp_nb_put' ) && function_exists( 'ftp_nb_continue' ) ) {
+			$ret = @ftp_nb_put( $conn, $remote_file, $local_path, FTP_BINARY );
+			while ( FTP_MOREDATA === $ret ) {
+				if ( function_exists( 'set_time_limit' ) ) {
+					// phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged
+					@set_time_limit( 0 );
+				}
+				$ret = @ftp_nb_continue( $conn );
+			}
+			$uploaded = ( FTP_FINISHED === $ret );
+		} else {
+			$uploaded = @ftp_put( $conn, $remote_file, $local_path, FTP_BINARY );
+		}
+
+		$last_err = error_get_last();
 		@ftp_close( $conn );
 
 		if ( ! $uploaded ) {
+			$detail = ( is_array( $last_err ) && ! empty( $last_err['message'] ) ) ? ' (' . wp_strip_all_tags( $last_err['message'] ) . ')' : '';
 			return array(
 				'success' => false,
-				'message' => __( 'Failed to upload backup file to FTP server.', 'marn-easy-migrate' ),
+				'message' => __( 'Failed to upload backup file to FTP server.', 'marn-easy-migrate' ) . $detail,
 			);
 		}
 

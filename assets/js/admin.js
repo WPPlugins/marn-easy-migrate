@@ -316,7 +316,47 @@ jQuery( document ).ready( function ( $ ) {
 			success: function ( response ) {
 				clearInterval( progressInterval );
 				if ( response && response.success ) {
-					finishExportModal( response.data, isBackupPage );
+					if ( 'local' !== destination && response.data && response.data.filename ) {
+						var exportData = response.data;
+						updateModal( wpzmVars.strings.uploadingRemote || 'Backup created! Uploading archive to remote storage...', 75 );
+						var uploadTimer = setInterval( function () {
+							var w = parseInt( $( '#wpzm-progress-bar' )[0].style.width, 10 ) || 75;
+							if ( w < 95 ) {
+								$( '#wpzm-progress-bar' ).css( 'width', ( w + 2 ) + '%' );
+							}
+						}, 1200 );
+
+						$.ajax( {
+							url: wpzmVars.ajaxUrl,
+							type: 'POST',
+							dataType: 'json',
+							data: {
+								action: 'wpzm_upload_remote',
+								nonce: wpzmVars.nonce,
+								destination: destination,
+								file: exportData.filename
+							},
+							success: function ( upRes ) {
+								clearInterval( uploadTimer );
+								if ( upRes && upRes.success ) {
+									exportData.remote_uploaded = true;
+									exportData.remote_label    = upRes.data.remote_label || '';
+									exportData.remote_message  = upRes.data.remote_message || '';
+									finishExportModal( exportData, isBackupPage );
+								} else {
+									var upErr = ( upRes && upRes.data && upRes.data.message ) ? upRes.data.message : wpzmVars.strings.errorOccurred;
+									finishModal( wpzmVars.strings.titleError, upErr, false );
+								}
+							},
+							error: function ( jqXHR ) {
+								clearInterval( uploadTimer );
+								var errMsg = extractErrorMessage( jqXHR, wpzmVars.strings.errorOccurred );
+								finishModal( wpzmVars.strings.titleError, errMsg, false );
+							}
+						} );
+					} else {
+						finishExportModal( response.data, isBackupPage );
+					}
 				} else {
 					var err = ( response && response.data && response.data.message ) ? response.data.message : wpzmVars.strings.errorOccurred;
 					finishModal( wpzmVars.strings.titleError, err, false );

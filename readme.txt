@@ -5,7 +5,7 @@ Tags: backup, migration, clone, restore, export
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -74,11 +74,17 @@ No telemetry, tracking, or background data is sent to any third-party service wi
 
 == Screenshots ==
 
-1. Export tab with customizable search & replace and exclusion rules.
-2. Import tab with drag-and-drop uploader and real-time progress modal.
+1. Export tab with customizable search & replace, exclusion rules, and multi-destination export.
+2. Import tab with drag-and-drop uploader, direct URL import, and remote storage browser.
 3. Backups manager listing existing backups with one-click restore and download actions.
+4. Scheduled automatic backups with WP-Cron, retention policy, and email notifications.
+5. Remote storage settings supporting FTP/FTPS, S3-Compatible storage, and WebDAV.
 
 == Changelog ==
+
+= 1.2.1 =
+* Reliability: Split remote storage upload into a dedicated AJAX step (`wpzm_upload_remote`) so large archives receive a fresh PHP execution window after local ZIP creation.
+* Bugfix: Improve FTP/FTPS reliability on NAT/shared hosting (`FTP_USEPASVADDRESS = false`, 300s socket timeout, non-blocking `ftp_nb_put()` upload with detailed error reporting).
 
 = 1.2.0 =
 * Feature: Add Multi-Destination Export & Import support (FTP/FTPS, S3-Compatible Storage including AWS S3, Cloudflare R2, DigitalOcean Spaces, Backblaze B2, Wasabi, MinIO, WebDAV, and Import from Direct URL) with AES-256 encrypted credential storage.
