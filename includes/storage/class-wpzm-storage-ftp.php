@@ -117,7 +117,57 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 	}
 
 	/**
+	 * Change into an existing remote directory without creating it.
+	 *
+	 * Tries the given path first; if it begins with '/' and fails, retries relative to the FTP login home directory.
+	 *
+	 * @param resource|\FTP\Connection $conn        Active FTP connection.
+	 * @param string                   $remote_path Remote directory path.
+	 * @return bool
+	 */
+	private function enter_remote_dir( $conn, $remote_path ) {
+		$remote_path = trim( str_replace( '\\', '/', (string) $remote_path ) );
+		if ( '' === $remote_path || '/' === $remote_path ) {
+			return true;
+		}
+
+		if ( @ftp_chdir( $conn, $remote_path ) ) {
+			return true;
+		}
+
+		$trimmed = trim( $remote_path, '/' );
+		if ( '' !== $trimmed && $trimmed !== $remote_path && @ftp_chdir( $conn, $trimmed ) ) {
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Walk and create path segments one by one from the current FTP working directory.
+	 *
+	 * @param resource|\FTP\Connection $conn  Active FTP connection.
+	 * @param array                    $parts Directory segments.
+	 * @return bool
+	 */
+	private function mkdir_and_enter_segments( $conn, array $parts ) {
+		foreach ( $parts as $part ) {
+			if ( ! @ftp_chdir( $conn, $part ) ) {
+				@ftp_mkdir( $conn, $part );
+				if ( ! @ftp_chdir( $conn, $part ) ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Ensure target remote directory exists and change into it.
+	 *
+	 * Supports both absolute paths and relative paths. If an absolute path (e.g. '/backup')
+	 * cannot be created at server root due to permissions, automatically falls back to creating
+	 * the directory relative to the FTP account's initial home directory.
 	 *
 	 * @param resource|\FTP\Connection $conn        Active FTP connection.
 	 * @param string                   $remote_path Remote directory path.
@@ -129,25 +179,31 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 			return true;
 		}
 
-		if ( @ftp_chdir( $conn, $remote_path ) ) {
+		if ( $this->enter_remote_dir( $conn, $remote_path ) ) {
 			return true;
 		}
 
-		$is_abs = ( '/' === $remote_path[0] );
-		$parts  = array_filter( explode( '/', trim( $remote_path, '/' ) ), 'strlen' );
-		$path   = $is_abs ? '' : '';
+		$home_dir = @ftp_pwd( $conn );
+		$is_abs   = ( '/' === $remote_path[0] );
+		$parts    = array_values( array_filter( explode( '/', trim( $remote_path, '/' ) ), 'strlen' ) );
 
-		foreach ( $parts as $part ) {
-			$path = ( '' === $path && $is_abs ) ? '/' . $part : ( '' === $path ? $part : $path . '/' . $part );
-			if ( ! @ftp_chdir( $conn, $path ) ) {
-				@ftp_mkdir( $conn, $path );
-				if ( ! @ftp_chdir( $conn, $path ) ) {
-					return false;
-				}
+		if ( empty( $parts ) ) {
+			return true;
+		}
+
+		// 1. If path started with '/', try creating from '/' first.
+		if ( $is_abs && @ftp_chdir( $conn, '/' ) ) {
+			if ( $this->mkdir_and_enter_segments( $conn, $parts ) ) {
+				return true;
+			}
+			// Restore initial home directory before fallback.
+			if ( is_string( $home_dir ) && '' !== $home_dir ) {
+				@ftp_chdir( $conn, $home_dir );
 			}
 		}
 
-		return true;
+		// 2. Create relative to the FTP account's home directory.
+		return $this->mkdir_and_enter_segments( $conn, $parts );
 	}
 
 	/**
@@ -160,21 +216,34 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 		}
 
 		$conn        = $res['conn'];
+		$home_dir    = @ftp_pwd( $conn );
 		$remote_path = isset( $config['remote_path'] ) ? (string) $config['remote_path'] : '';
 
 		if ( '' !== trim( $remote_path ) && ! $this->ensure_remote_dir( $conn, $remote_path ) ) {
+			$last_err = error_get_last();
+			$detail   = ( is_array( $last_err ) && ! empty( $last_err['message'] ) ) ? ' ' . wp_strip_all_tags( $last_err['message'] ) : '';
 			@ftp_close( $conn );
 			return array(
 				'success' => false,
-				'message' => __( 'Connected to FTP server, but could not access or create the specified remote directory.', 'marn-easy-migrate' ),
+				'message' => sprintf(
+					/* translators: 1: initial FTP home directory, 2: optional FTP error detail */
+					__( 'Connected to FTP server (home directory: %1$s), but could not access or create the specified remote directory.%2$s', 'marn-easy-migrate' ),
+					is_string( $home_dir ) && '' !== $home_dir ? $home_dir : '/',
+					$detail
+				),
 			);
 		}
 
+		$active_dir = @ftp_pwd( $conn );
 		@ftp_close( $conn );
 
 		return array(
 			'success' => true,
-			'message' => __( 'FTP connection successful!', 'marn-easy-migrate' ),
+			'message' => sprintf(
+				/* translators: %s: active remote FTP directory */
+				__( 'FTP connection successful! Active directory: %s', 'marn-easy-migrate' ),
+				is_string( $active_dir ) && '' !== $active_dir ? $active_dir : '/'
+			),
 		);
 	}
 
@@ -259,7 +328,7 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 		$conn        = $res['conn'];
 		$remote_path = isset( $config['remote_path'] ) ? trim( (string) $config['remote_path'] ) : '';
 
-		if ( '' !== $remote_path && '/' !== $remote_path && ! @ftp_chdir( $conn, $remote_path ) ) {
+		if ( '' !== $remote_path && '/' !== $remote_path && ! $this->enter_remote_dir( $conn, $remote_path ) ) {
 			@ftp_close( $conn );
 			return array(
 				'success' => true,
@@ -316,7 +385,7 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 		$conn        = $res['conn'];
 		$remote_path = isset( $config['remote_path'] ) ? trim( (string) $config['remote_path'] ) : '';
 
-		if ( '' !== $remote_path && '/' !== $remote_path && ! @ftp_chdir( $conn, $remote_path ) ) {
+		if ( '' !== $remote_path && '/' !== $remote_path && ! $this->enter_remote_dir( $conn, $remote_path ) ) {
 			@ftp_close( $conn );
 			return array(
 				'success' => false,
@@ -353,7 +422,7 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 		$conn        = $res['conn'];
 		$remote_path = isset( $config['remote_path'] ) ? trim( (string) $config['remote_path'] ) : '';
 
-		if ( '' !== $remote_path && '/' !== $remote_path && ! @ftp_chdir( $conn, $remote_path ) ) {
+		if ( '' !== $remote_path && '/' !== $remote_path && ! $this->enter_remote_dir( $conn, $remote_path ) ) {
 			@ftp_close( $conn );
 			return array(
 				'success' => false,

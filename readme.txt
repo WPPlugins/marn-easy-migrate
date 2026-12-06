@@ -5,7 +5,7 @@ Tags: backup, migration, clone, restore, export
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.1
+Stable tag: 1.2.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,9 @@ No telemetry, tracking, or background data is sent to any third-party service wi
 5. Remote storage settings supporting FTP/FTPS, S3-Compatible storage, and WebDAV.
 
 == Changelog ==
+
+= 1.2.2 =
+* Bugfix: Improve FTP remote directory creation (`ensure_remote_dir`) to automatically fall back to the FTP account's home directory when root `/` is not writable, fix nested subdirectory path handling, and report the active FTP directory on Test Connection.
 
 = 1.2.1 =
 * Reliability: Split remote storage upload into a dedicated AJAX step (`wpzm_upload_remote`) so large archives receive a fresh PHP execution window after local ZIP creation.
