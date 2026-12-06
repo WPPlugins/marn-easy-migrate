@@ -5,7 +5,7 @@ Tags: backup, migration, clone, restore, export
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.3
+Stable tag: 1.2.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,10 @@ No telemetry, tracking, or background data is sent to any third-party service wi
 5. Remote storage settings supporting FTP/FTPS, S3-Compatible storage, and WebDAV.
 
 == Changelog ==
+
+= 1.2.4 =
+* Enhancement: Perform a real temporary file write/delete test during FTP Test Connection to verify directory write permissions and passive data-channel connectivity.
+* Reliability: Reduce FTP socket timeout to 20s to avoid hitting PHP `max_execution_time`, and add a shutdown fatal-error reporter to `ajax_upload_remote()` so exact server errors are displayed clearly.
 
 = 1.2.3 =
 * Enhancement: Improve FTP Test Connection diagnostics to display exact `ftp_mkdir()` errors and list available folders in the FTP home directory.

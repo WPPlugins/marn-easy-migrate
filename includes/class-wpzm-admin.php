@@ -1506,9 +1506,39 @@ class WPZM_Admin
 			self::send_clean_json(false, array('message' => __('Backup saved locally, but the selected remote storage is not configured.', 'marn-easy-migrate')));
 		}
 
+		// Catch PHP E_ERROR (e.g. max_execution_time / memory limit) and return exact reason as JSON.
+		$wpzm_upload_completed = false;
+		register_shutdown_function(
+			static function () use (&$wpzm_upload_completed) {
+				if ($wpzm_upload_completed) {
+					return;
+				}
+				$err = error_get_last();
+				if (is_array($err) && in_array($err['type'], array(E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR), true)) {
+					if (!headers_sent()) {
+						header('Content-Type: application/json; charset=utf-8');
+					}
+					echo wp_json_encode(
+						array(
+							'success' => false,
+							'data' => array(
+								'message' => sprintf(
+									/* translators: %s: PHP fatal error detail */
+									__('Backup saved locally, but remote upload stopped due to server PHP error: %s', 'marn-easy-migrate'),
+									wp_strip_all_tags((string) $err['message'])
+								),
+							),
+						)
+					);
+				}
+			}
+		);
+
 		try {
 			$upload_res = $provider->upload($real_target, $filename, $config);
+			$wpzm_upload_completed = true;
 		} catch (Throwable $e) {
+			$wpzm_upload_completed = true;
 			self::send_clean_json(
 				false,
 				array(

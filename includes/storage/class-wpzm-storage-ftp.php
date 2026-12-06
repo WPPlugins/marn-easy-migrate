@@ -83,9 +83,9 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 		}
 
 		if ( $use_ssl && function_exists( 'ftp_ssl_connect' ) ) {
-			$conn = @ftp_ssl_connect( $host, $port, 60 );
+			$conn = @ftp_ssl_connect( $host, $port, 20 );
 		} else {
-			$conn = @ftp_connect( $host, $port, 60 );
+			$conn = @ftp_connect( $host, $port, 20 );
 		}
 
 		if ( ! $conn ) {
@@ -101,7 +101,7 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 		}
 
 		if ( defined( 'FTP_TIMEOUT_SEC' ) ) {
-			@ftp_set_option( $conn, FTP_TIMEOUT_SEC, 300 );
+			@ftp_set_option( $conn, FTP_TIMEOUT_SEC, 20 );
 		}
 
 		if ( ! @ftp_login( $conn, $user, $pass ) ) {
@@ -288,13 +288,50 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 				implode( ', ', $home_items )
 			)
 			: '';
+
+		// Verify actual write permission and data-channel connectivity with a tiny temp file.
+		$test_file = '.wpzm-write-test-' . strtolower( wp_generate_password( 8, false ) ) . '.tmp';
+		$write_ok  = false;
+		$write_err = '';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$tmp_stream = @fopen( 'php://temp', 'r+b' );
+		if ( $tmp_stream ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+			fwrite( $tmp_stream, 'wpzm-ftp-test' );
+			rewind( $tmp_stream );
+			$write_ok = @ftp_fput( $conn, $test_file, $tmp_stream, FTP_BINARY );
+			if ( ! $write_ok ) {
+				$err = error_get_last();
+				if ( is_array( $err ) && ! empty( $err['message'] ) ) {
+					$write_err = wp_strip_all_tags( $err['message'] );
+				}
+			} else {
+				@ftp_delete( $conn, $test_file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			fclose( $tmp_stream );
+		}
+
 		@ftp_close( $conn );
+
+		if ( ! $write_ok ) {
+			return array(
+				'success' => false,
+				'message' => sprintf(
+					/* translators: 1: active directory, 2: write error detail, 3: optional items list */
+					__( 'Connected to %1$s, but cannot write files here (%2$s). Please choose a writable Remote Directory (e.g. /home/username/backup).%3$s', 'marn-easy-migrate' ),
+					is_string( $active_dir ) && '' !== $active_dir ? $active_dir : '/',
+					'' !== $write_err ? $write_err : __( 'Permission denied or data port blocked', 'marn-easy-migrate' ),
+					$items_hint
+				),
+			);
+		}
 
 		return array(
 			'success' => true,
 			'message' => sprintf(
 				/* translators: 1: active remote FTP directory, 2: optional list of items */
-				__( 'FTP connection successful! Active directory: %1$s%2$s', 'marn-easy-migrate' ),
+				__( 'FTP connection & write test successful! Active directory: %1$s%2$s', 'marn-easy-migrate' ),
 				is_string( $active_dir ) && '' !== $active_dir ? $active_dir : '/',
 				$items_hint
 			),
