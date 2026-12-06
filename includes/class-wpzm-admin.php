@@ -1506,39 +1506,36 @@ class WPZM_Admin
 			self::send_clean_json(false, array('message' => __('Backup saved locally, but the selected remote storage is not configured.', 'marn-easy-migrate')));
 		}
 
-		// Catch PHP E_ERROR (e.g. max_execution_time / memory limit) and return exact reason as JSON.
-		$wpzm_upload_completed = false;
-		register_shutdown_function(
-			static function () use (&$wpzm_upload_completed) {
-				if ($wpzm_upload_completed) {
-					return;
-				}
-				$err = error_get_last();
-				if (is_array($err) && in_array($err['type'], array(E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR), true)) {
-					if (!headers_sent()) {
-						header('Content-Type: application/json; charset=utf-8');
-					}
-					echo wp_json_encode(
-						array(
-							'success' => false,
-							'data' => array(
-								'message' => sprintf(
-									/* translators: %s: PHP fatal error detail */
-									__('Backup saved locally, but remote upload stopped due to server PHP error: %s', 'marn-easy-migrate'),
-									wp_strip_all_tags((string) $err['message'])
-								),
-							),
-						)
+		// Surface exact PHP fatal error message to authenticated admins instead of generic WP error page.
+		add_filter(
+			'wp_php_error_message',
+			static function ($message, $error) {
+				if (is_array($error) && !empty($error['message'])) {
+					return sprintf(
+						/* translators: 1: PHP error message, 2: line number */
+						__('Server PHP Error during remote upload: %1$s (line %2$d)', 'marn-easy-migrate'),
+						wp_strip_all_tags((string) $error['message']),
+						isset($error['line']) ? (int) $error['line'] : 0
 					);
 				}
-			}
+				return $message;
+			},
+			999,
+			2
 		);
 
+		$offset = (isset($_POST['offset']) && is_numeric($_POST['offset'])) ? max(0, (int) $_POST['offset']) : 0;
+
 		try {
-			$upload_res = $provider->upload($real_target, $filename, $config);
-			$wpzm_upload_completed = true;
+			if (method_exists($provider, 'upload_chunk')) {
+				$upload_res = $provider->upload_chunk($real_target, $filename, $offset, 8 * 1024 * 1024, $config);
+			} else {
+				$upload_res = $provider->upload($real_target, $filename, $config);
+				if (!empty($upload_res['success'])) {
+					$upload_res['done'] = true;
+				}
+			}
 		} catch (Throwable $e) {
-			$wpzm_upload_completed = true;
 			self::send_clean_json(
 				false,
 				array(
@@ -1564,12 +1561,19 @@ class WPZM_Admin
 			);
 		}
 
+		$is_done = !isset($upload_res['done']) || !empty($upload_res['done']);
 		self::send_clean_json(
 			true,
 			array(
-				'remote_uploaded' => true,
-				'remote_label' => $provider->get_label(),
-				'remote_message' => $upload_res['message'],
+				'done'               => $is_done,
+				'next_offset'        => isset($upload_res['next_offset']) ? (int) $upload_res['next_offset'] : 0,
+				'total_size'         => isset($upload_res['total_size']) ? (int) $upload_res['total_size'] : 0,
+				'percent'            => isset($upload_res['percent']) ? (int) $upload_res['percent'] : 100,
+				'uploaded_formatted' => isset($upload_res['uploaded_formatted']) ? (string) $upload_res['uploaded_formatted'] : '',
+				'total_formatted'    => isset($upload_res['total_formatted']) ? (string) $upload_res['total_formatted'] : '',
+				'remote_uploaded'    => $is_done,
+				'remote_label'       => $provider->get_label(),
+				'remote_message'     => isset($upload_res['message']) ? (string) $upload_res['message'] : '',
 			)
 		);
 	}

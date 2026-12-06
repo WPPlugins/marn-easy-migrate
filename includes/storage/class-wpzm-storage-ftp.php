@@ -408,6 +408,138 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 	}
 
 	/**
+	 * Upload a single byte-range chunk of a local backup file to FTP using resumable offset (REST + STOR).
+	 *
+	 * Keeps each HTTP AJAX request short (a few seconds per 8 MB slice) so large archives
+	 * never hit PHP max_execution_time or reverse-proxy timeouts.
+	 *
+	 * @param string $local_path  Absolute local file path.
+	 * @param string $remote_name Target filename.
+	 * @param int    $offset      Starting byte offset.
+	 * @param int    $chunk_size  Maximum bytes to upload in this call (default 8 MB).
+	 * @param array  $config      Provider settings array.
+	 * @return array
+	 */
+	public function upload_chunk( $local_path, $remote_name, $offset, $chunk_size, array $config ) {
+		if ( ! is_readable( $local_path ) ) {
+			return array(
+				'success' => false,
+				'message' => __( 'Local backup file is not readable.', 'marn-easy-migrate' ),
+			);
+		}
+
+		$total_size = (int) filesize( $local_path );
+		$offset     = max( 0, (int) $offset );
+		$chunk_size = max( 1024 * 1024, min( 16 * 1024 * 1024, (int) $chunk_size ) );
+
+		if ( $total_size <= 0 ) {
+			return array(
+				'success' => false,
+				'message' => __( 'Local backup file is empty.', 'marn-easy-migrate' ),
+			);
+		}
+
+		$res = $this->connect( $config );
+		if ( empty( $res['success'] ) ) {
+			return $res;
+		}
+
+		$conn        = $res['conn'];
+		$remote_path = isset( $config['remote_path'] ) ? (string) $config['remote_path'] : '';
+
+		if ( '' !== trim( $remote_path ) && ! $this->ensure_remote_dir( $conn, $remote_path ) ) {
+			@ftp_close( $conn );
+			return array(
+				'success' => false,
+				'message' => __( 'Could not access or create remote FTP directory.', 'marn-easy-migrate' ),
+			);
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$src = @fopen( $local_path, 'rb' );
+		if ( ! $src ) {
+			@ftp_close( $conn );
+			return array(
+				'success' => false,
+				'message' => __( 'Could not open local backup file for reading.', 'marn-easy-migrate' ),
+			);
+		}
+
+		if ( $offset > 0 ) {
+			fseek( $src, $offset );
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$tmp_stream = @fopen( 'php://temp/maxmemory:2097152', 'r+b' );
+		if ( ! $tmp_stream ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			fclose( $src );
+			@ftp_close( $conn );
+			return array(
+				'success' => false,
+				'message' => __( 'Could not allocate temporary buffer stream.', 'marn-easy-migrate' ),
+			);
+		}
+
+		$bytes_read = 0;
+		$remaining  = $chunk_size;
+		while ( $remaining > 0 && ! feof( $src ) ) {
+			$to_read = min( 65536, $remaining );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+			$buf = fread( $src, $to_read );
+			if ( false === $buf || '' === $buf ) {
+				break;
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+			fwrite( $tmp_stream, $buf );
+			$len         = strlen( $buf );
+			$bytes_read += $len;
+			$remaining  -= $len;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		fclose( $src );
+		rewind( $tmp_stream );
+
+		$remote_file = sanitize_file_name( basename( $remote_name ) );
+		if ( 0 === $offset ) {
+			// Remove any partial leftover file with the same name before starting.
+			@ftp_delete( $conn, $remote_file );
+		}
+
+		$uploaded = @ftp_fput( $conn, $remote_file, $tmp_stream, FTP_BINARY, $offset );
+		$last_err = error_get_last();
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		fclose( $tmp_stream );
+		@ftp_close( $conn );
+
+		if ( ! $uploaded ) {
+			$detail = ( is_array( $last_err ) && ! empty( $last_err['message'] ) ) ? ' (' . wp_strip_all_tags( $last_err['message'] ) . ')' : '';
+			return array(
+				'success' => false,
+				'message' => __( 'Failed to upload backup chunk to FTP server.', 'marn-easy-migrate' ) . $detail,
+			);
+		}
+
+		$next_offset = min( $total_size, $offset + $bytes_read );
+		$is_done     = ( $next_offset >= $total_size || 0 === $bytes_read );
+		$percent     = (int) min( 100, round( ( $next_offset / $total_size ) * 100 ) );
+
+		return array(
+			'success'            => true,
+			'done'               => $is_done,
+			'next_offset'        => $next_offset,
+			'total_size'         => $total_size,
+			'percent'            => $percent,
+			'uploaded_formatted' => size_format( $next_offset, 2 ),
+			'total_formatted'    => size_format( $total_size, 2 ),
+			'message'            => $is_done
+				? __( 'Backup uploaded to FTP server successfully.', 'marn-easy-migrate' )
+				: __( 'Uploading backup chunk to FTP server...', 'marn-easy-migrate' ),
+		);
+	}
+
+	/**
 	 * {@inheritdoc}
 	 */
 	public function list_files( array $config ) {

@@ -318,42 +318,50 @@ jQuery( document ).ready( function ( $ ) {
 				if ( response && response.success ) {
 					if ( 'local' !== destination && response.data && response.data.filename ) {
 						var exportData = response.data;
-						updateModal( wpzmVars.strings.uploadingRemote || 'Backup created! Uploading archive to remote storage...', 75 );
-						var uploadTimer = setInterval( function () {
-							var w = parseInt( $( '#wpzm-progress-bar' )[0].style.width, 10 ) || 75;
-							if ( w < 95 ) {
-								$( '#wpzm-progress-bar' ).css( 'width', ( w + 2 ) + '%' );
-							}
-						}, 1200 );
+						updateModal( wpzmVars.strings.uploadingRemote || 'Backup created! Uploading archive to remote storage...', 45 );
 
-						$.ajax( {
-							url: wpzmVars.ajaxUrl,
-							type: 'POST',
-							dataType: 'json',
-							data: {
-								action: 'wpzm_upload_remote',
-								nonce: wpzmVars.nonce,
-								destination: destination,
-								file: exportData.filename
-							},
-							success: function ( upRes ) {
-								clearInterval( uploadTimer );
-								if ( upRes && upRes.success ) {
-									exportData.remote_uploaded = true;
-									exportData.remote_label    = upRes.data.remote_label || '';
-									exportData.remote_message  = upRes.data.remote_message || '';
-									finishExportModal( exportData, isBackupPage );
-								} else {
-									var upErr = ( upRes && upRes.data && upRes.data.message ) ? upRes.data.message : wpzmVars.strings.errorOccurred;
-									finishModal( wpzmVars.strings.titleError, upErr, false );
+						function uploadRemoteSlice( offset ) {
+							$.ajax( {
+								url: wpzmVars.ajaxUrl,
+								type: 'POST',
+								dataType: 'json',
+								data: {
+									action: 'wpzm_upload_remote',
+									nonce: wpzmVars.nonce,
+									destination: destination,
+									file: exportData.filename,
+									offset: offset
+								},
+								success: function ( upRes ) {
+									if ( upRes && upRes.success && upRes.data ) {
+										if ( upRes.data.done ) {
+											exportData.remote_uploaded = true;
+											exportData.remote_label    = upRes.data.remote_label || '';
+											exportData.remote_message  = upRes.data.remote_message || '';
+											finishExportModal( exportData, isBackupPage );
+										} else {
+											var pct    = parseInt( upRes.data.percent, 10 ) || 0;
+											var barPct = Math.min( 98, Math.max( 45, Math.round( 45 + ( pct * 0.53 ) ) ) );
+											var label  = upRes.data.remote_label || destination.toUpperCase();
+											var detail = ( upRes.data.uploaded_formatted && upRes.data.total_formatted )
+												? ' (' + upRes.data.uploaded_formatted + ' / ' + upRes.data.total_formatted + ' — ' + pct + '%)'
+												: ' (' + pct + '%)';
+											updateModal( 'Uploading to ' + label + detail, barPct );
+											uploadRemoteSlice( upRes.data.next_offset || 0 );
+										}
+									} else {
+										var upErr = ( upRes && upRes.data && upRes.data.message ) ? upRes.data.message : wpzmVars.strings.errorOccurred;
+										finishModal( wpzmVars.strings.titleError, upErr, false );
+									}
+								},
+								error: function ( jqXHR ) {
+									var errMsg = extractErrorMessage( jqXHR, wpzmVars.strings.errorOccurred );
+									finishModal( wpzmVars.strings.titleError, errMsg, false );
 								}
-							},
-							error: function ( jqXHR ) {
-								clearInterval( uploadTimer );
-								var errMsg = extractErrorMessage( jqXHR, wpzmVars.strings.errorOccurred );
-								finishModal( wpzmVars.strings.titleError, errMsg, false );
-							}
-						} );
+							} );
+						}
+
+						uploadRemoteSlice( 0 );
 					} else {
 						finishExportModal( response.data, isBackupPage );
 					}
