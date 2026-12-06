@@ -13,6 +13,13 @@ defined( 'ABSPATH' ) || exit;
 class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 
 	/**
+	 * Last directory error encountered during mkdir/chdir.
+	 *
+	 * @var string
+	 */
+	private $last_dir_error = '';
+
+	/**
 	 * {@inheritdoc}
 	 */
 	public function get_id() {
@@ -153,13 +160,43 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 	private function mkdir_and_enter_segments( $conn, array $parts ) {
 		foreach ( $parts as $part ) {
 			if ( ! @ftp_chdir( $conn, $part ) ) {
-				@ftp_mkdir( $conn, $part );
+				$created = @ftp_mkdir( $conn, $part );
+				if ( false === $created ) {
+					$err = error_get_last();
+					if ( is_array( $err ) && ! empty( $err['message'] ) ) {
+						$this->last_dir_error = wp_strip_all_tags( $err['message'] );
+					}
+				}
 				if ( ! @ftp_chdir( $conn, $part ) ) {
 					return false;
 				}
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * List up to 8 top-level entry names in the current FTP directory for diagnostics.
+	 *
+	 * @param resource|\FTP\Connection $conn Active FTP connection.
+	 * @return array
+	 */
+	private function list_dir_entries( $conn ) {
+		$raw   = @ftp_nlist( $conn, '.' );
+		$names = array();
+		if ( is_array( $raw ) ) {
+			foreach ( $raw as $item ) {
+				$name = basename( (string) $item );
+				if ( '' === $name || '.' === $name || '..' === $name ) {
+					continue;
+				}
+				$names[] = $name;
+				if ( count( $names ) >= 8 ) {
+					break;
+				}
+			}
+		}
+		return $names;
 	}
 
 	/**
@@ -210,39 +247,56 @@ class WPZM_Storage_FTP implements WPZM_Storage_Interface {
 	 * {@inheritdoc}
 	 */
 	public function test_connection( array $config ) {
-		$res = $this->connect( $config );
+		$this->last_dir_error = '';
+		$res                  = $this->connect( $config );
 		if ( empty( $res['success'] ) ) {
 			return $res;
 		}
 
 		$conn        = $res['conn'];
 		$home_dir    = @ftp_pwd( $conn );
+		$home_items  = $this->list_dir_entries( $conn );
 		$remote_path = isset( $config['remote_path'] ) ? (string) $config['remote_path'] : '';
 
 		if ( '' !== trim( $remote_path ) && ! $this->ensure_remote_dir( $conn, $remote_path ) ) {
-			$last_err = error_get_last();
-			$detail   = ( is_array( $last_err ) && ! empty( $last_err['message'] ) ) ? ' ' . wp_strip_all_tags( $last_err['message'] ) : '';
+			$detail = '' !== $this->last_dir_error ? ' (' . $this->last_dir_error . ')' : '';
+			$hint   = ! empty( $home_items )
+				? ' ' . sprintf(
+					/* translators: %s: comma-separated list of existing folders/items in FTP home directory */
+					__( 'Available items in home directory: %s', 'marn-easy-migrate' ),
+					implode( ', ', $home_items )
+				)
+				: '';
 			@ftp_close( $conn );
 			return array(
 				'success' => false,
 				'message' => sprintf(
-					/* translators: 1: initial FTP home directory, 2: optional FTP error detail */
-					__( 'Connected to FTP server (home directory: %1$s), but could not access or create the specified remote directory.%2$s', 'marn-easy-migrate' ),
+					/* translators: 1: initial FTP home directory, 2: optional error detail, 3: optional list of available folders */
+					__( 'Connected to FTP server (home directory: %1$s), but could not access or create the specified remote directory.%2$s%3$s', 'marn-easy-migrate' ),
 					is_string( $home_dir ) && '' !== $home_dir ? $home_dir : '/',
-					$detail
+					$detail,
+					$hint
 				),
 			);
 		}
 
 		$active_dir = @ftp_pwd( $conn );
+		$items_hint = ! empty( $home_items ) && ( '/' === trim( $remote_path ) || '' === trim( $remote_path ) )
+			? ' | ' . sprintf(
+				/* translators: %s: comma-separated list of items */
+				__( 'Items: %s', 'marn-easy-migrate' ),
+				implode( ', ', $home_items )
+			)
+			: '';
 		@ftp_close( $conn );
 
 		return array(
 			'success' => true,
 			'message' => sprintf(
-				/* translators: %s: active remote FTP directory */
-				__( 'FTP connection successful! Active directory: %s', 'marn-easy-migrate' ),
-				is_string( $active_dir ) && '' !== $active_dir ? $active_dir : '/'
+				/* translators: 1: active remote FTP directory, 2: optional list of items */
+				__( 'FTP connection successful! Active directory: %1$s%2$s', 'marn-easy-migrate' ),
+				is_string( $active_dir ) && '' !== $active_dir ? $active_dir : '/',
+				$items_hint
 			),
 		);
 	}
