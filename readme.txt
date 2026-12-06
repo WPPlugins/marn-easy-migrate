@@ -5,7 +5,7 @@ Tags: backup, migration, clone, restore, export
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.5
+Stable tag: 1.2.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,10 @@ No telemetry, tracking, or background data is sent to any third-party service wi
 5. Remote storage settings supporting FTP/FTPS, S3-Compatible storage, and WebDAV.
 
 == Changelog ==
+
+= 1.2.6 =
+* Feature: Add one-click "Upload to Remote Storage" action button on existing backups in the Backups tab (FTP/FTPS, S3-Compatible, WebDAV) with live chunked progress.
+* Enhancement: Hook `wp_php_error_message` during `ajax_export()` so exact server PHP error details are shown to administrators if an export fails.
 
 = 1.2.5 =
 * Reliability: Upgrade FTP remote export to resumable 8 MB chunked AJAX transfers (`WPZM_Storage_FTP::upload_chunk()`) with live MB/% progress so large archives never hit PHP `max_execution_time` or proxy timeouts.

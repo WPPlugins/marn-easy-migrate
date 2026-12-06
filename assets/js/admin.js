@@ -275,6 +275,58 @@ jQuery( document ).ready( function ( $ ) {
 		} );
 	}
 
+	// Shared chunked remote upload helper (used after Export and from Backups tab).
+	function startRemoteUpload( filename, destination, exportData, isBackupPage ) {
+		function uploadRemoteSlice( offset ) {
+			$.ajax( {
+				url: wpzmVars.ajaxUrl,
+				type: 'POST',
+				dataType: 'json',
+				data: {
+					action: 'wpzm_upload_remote',
+					nonce: wpzmVars.nonce,
+					destination: destination,
+					file: filename,
+					offset: offset
+				},
+				success: function ( upRes ) {
+					if ( upRes && upRes.success && upRes.data ) {
+						if ( upRes.data.done ) {
+							if ( exportData ) {
+								exportData.remote_uploaded = true;
+								exportData.remote_label    = upRes.data.remote_label || '';
+								exportData.remote_message  = upRes.data.remote_message || '';
+								finishExportModal( exportData, isBackupPage );
+							} else {
+								finishModal( wpzmVars.strings.titleExportDone, upRes.data.remote_message || wpzmVars.strings.exportSuccess, true );
+							}
+						} else {
+							var pct    = parseInt( upRes.data.percent, 10 ) || 0;
+							var barPct = exportData
+								? Math.min( 98, Math.max( 45, Math.round( 45 + ( pct * 0.53 ) ) ) )
+								: Math.min( 98, Math.max( 5, pct ) );
+							var label  = upRes.data.remote_label || destination.toUpperCase();
+							var detail = ( upRes.data.uploaded_formatted && upRes.data.total_formatted )
+								? ' (' + upRes.data.uploaded_formatted + ' / ' + upRes.data.total_formatted + ' — ' + pct + '%)'
+								: ' (' + pct + '%)';
+							updateModal( 'Uploading to ' + label + detail, barPct );
+							uploadRemoteSlice( upRes.data.next_offset || 0 );
+						}
+					} else {
+						var upErr = ( upRes && upRes.data && upRes.data.message ) ? upRes.data.message : wpzmVars.strings.errorOccurred;
+						finishModal( wpzmVars.strings.titleError, upErr, false );
+					}
+				},
+				error: function ( jqXHR ) {
+					var errMsg = extractErrorMessage( jqXHR, wpzmVars.strings.errorOccurred );
+					finishModal( wpzmVars.strings.titleError, errMsg, false );
+				}
+			} );
+		}
+
+		uploadRemoteSlice( 0 );
+	}
+
 	// 3. Export Action.
 	function doExport( isBackupPage, destination ) {
 		destination = destination || 'local';
@@ -319,49 +371,7 @@ jQuery( document ).ready( function ( $ ) {
 					if ( 'local' !== destination && response.data && response.data.filename ) {
 						var exportData = response.data;
 						updateModal( wpzmVars.strings.uploadingRemote || 'Backup created! Uploading archive to remote storage...', 45 );
-
-						function uploadRemoteSlice( offset ) {
-							$.ajax( {
-								url: wpzmVars.ajaxUrl,
-								type: 'POST',
-								dataType: 'json',
-								data: {
-									action: 'wpzm_upload_remote',
-									nonce: wpzmVars.nonce,
-									destination: destination,
-									file: exportData.filename,
-									offset: offset
-								},
-								success: function ( upRes ) {
-									if ( upRes && upRes.success && upRes.data ) {
-										if ( upRes.data.done ) {
-											exportData.remote_uploaded = true;
-											exportData.remote_label    = upRes.data.remote_label || '';
-											exportData.remote_message  = upRes.data.remote_message || '';
-											finishExportModal( exportData, isBackupPage );
-										} else {
-											var pct    = parseInt( upRes.data.percent, 10 ) || 0;
-											var barPct = Math.min( 98, Math.max( 45, Math.round( 45 + ( pct * 0.53 ) ) ) );
-											var label  = upRes.data.remote_label || destination.toUpperCase();
-											var detail = ( upRes.data.uploaded_formatted && upRes.data.total_formatted )
-												? ' (' + upRes.data.uploaded_formatted + ' / ' + upRes.data.total_formatted + ' — ' + pct + '%)'
-												: ' (' + pct + '%)';
-											updateModal( 'Uploading to ' + label + detail, barPct );
-											uploadRemoteSlice( upRes.data.next_offset || 0 );
-										}
-									} else {
-										var upErr = ( upRes && upRes.data && upRes.data.message ) ? upRes.data.message : wpzmVars.strings.errorOccurred;
-										finishModal( wpzmVars.strings.titleError, upErr, false );
-									}
-								},
-								error: function ( jqXHR ) {
-									var errMsg = extractErrorMessage( jqXHR, wpzmVars.strings.errorOccurred );
-									finishModal( wpzmVars.strings.titleError, errMsg, false );
-								}
-							} );
-						}
-
-						uploadRemoteSlice( 0 );
+						startRemoteUpload( exportData.filename, destination, exportData, isBackupPage );
 					} else {
 						finishExportModal( response.data, isBackupPage );
 					}
@@ -593,7 +603,16 @@ jQuery( document ).ready( function ( $ ) {
 		} );
 	}
 
-	// 5. Backups Actions (Restore / Delete).
+	// 5. Backups Actions (Upload to Remote / Restore / Delete).
+	$( document ).on( 'click', '.wpzm-btn-upload-remote', function ( e ) {
+		e.preventDefault();
+		var filename = $( this ).data( 'file' );
+		var dest     = $( this ).data( 'dest' );
+		var label    = $( this ).data( 'label' ) || dest;
+		showModal( wpzmVars.strings.titleExport, 'Uploading to ' + label + ' (0%)', 5 );
+		startRemoteUpload( filename, dest, null, true );
+	} );
+
 	$( document ).on( 'click', '.wpzm-btn-restore', function ( e ) {
 		e.preventDefault();
 		var filename = $( this ).data( 'file' );

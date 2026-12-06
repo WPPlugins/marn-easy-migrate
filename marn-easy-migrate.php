@@ -3,7 +3,7 @@
  * Plugin Name:       Marn Easy Migrate
  * Plugin URI:        https://marn-easy-migrate.marnstudio.click/
  * Description:       Export and import full WordPress site (database and files) as a clean .zip package with automated domain/path replacement.
- * Version:           1.2.5
+ * Version:           1.2.6
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Marnstudio
@@ -32,7 +32,7 @@ if ( defined( 'WPZM_VERSION' ) || function_exists( 'wpzm_activate' ) || class_ex
 }
 
 // Plugin constants.
-define( 'WPZM_VERSION', '1.2.5' );
+define( 'WPZM_VERSION', '1.2.6' );
 define( 'WPZM_FILE', __FILE__ );
 define( 'WPZM_PATH', plugin_dir_path( __FILE__ ) );
 define( 'WPZM_URL', plugin_dir_url( __FILE__ ) );

@@ -753,6 +753,22 @@ class WPZM_Admin
 										</td>
 										<td style="text-align: right;">
 											<div class="wpzm-action-buttons">
+												<?php
+												foreach (WPZM_Storage_Manager::get_providers() as $prov_id => $prov_obj):
+													if (WPZM_Storage_Manager::is_provider_configured($prov_id)):
+														?>
+														<button type="button"
+															class="button button-small wpzm-action-btn wpzm-btn-upload-remote"
+															data-file="<?php echo esc_attr($b['filename']); ?>"
+															data-dest="<?php echo esc_attr($prov_id); ?>"
+															data-label="<?php echo esc_attr($prov_obj->get_label()); ?>"
+															title="<?php echo esc_attr(sprintf( /* translators: %s: remote storage label */ __('Upload to %s', 'marn-easy-migrate'), $prov_obj->get_label())); ?>">
+															<span class="dashicons <?php echo esc_attr($prov_obj->get_icon()); ?>"></span>
+														</button>
+														<?php
+													endif;
+												endforeach;
+												?>
 												<a href="<?php echo esc_url($b['download_url']); ?>"
 													class="button button-small wpzm-action-btn wpzm-btn-download"
 													title="<?php esc_attr_e('Download to Computer', 'marn-easy-migrate'); ?>"
@@ -1415,6 +1431,27 @@ class WPZM_Admin
 		if (!current_user_can(wpzm_required_capability())) {
 			self::send_clean_json(false, array('message' => __('Permission denied.', 'marn-easy-migrate')));
 		}
+
+		// Surface exact PHP fatal error message to authenticated admins instead of generic WP error page.
+		add_filter(
+			'wp_php_error_message',
+			static function ($message, $error) {
+				if (is_array($error) && !empty($error['message'])) {
+					$file = !empty($error['file']) ? basename((string) $error['file']) : '';
+					$line = isset($error['line']) ? (int) $error['line'] : 0;
+					return sprintf(
+						/* translators: 1: PHP error message, 2: file basename, 3: line number */
+						__('Server PHP Error during export: %1$s (%2$s:%3$d)', 'marn-easy-migrate'),
+						wp_strip_all_tags((string) $error['message']),
+						$file,
+						$line
+					);
+				}
+				return $message;
+			},
+			999,
+			2
+		);
 
 		$search_replace = array();
 		if (isset($_POST['search_replace']) && is_array($_POST['search_replace'])) {
